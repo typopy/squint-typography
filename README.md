@@ -183,6 +183,45 @@ source archive alongside the DMG, but as with Windows, complete
 redistribution and corresponding-source obligations must be reviewed before
 a public binary release. Tests in an actual Mac environment are pending.
 
+### Linux AppImage (GitHub Actions, experimental)
+
+The [Linux workflow](.github/workflows/linux-appimage.yml) packages the portable
+PyInstaller build as one executable AppImage for 64-bit Intel/AMD PCs. No
+installed Python, pip or administrator privileges are needed to run it.
+
+1. Open **Actions → Build Linux AppImage → Run workflow** on GitHub.
+2. Download the **squint-linux-x86_64** artifact and extract the ZIP.
+3. Make the AppImage executable and launch it:
+
+```sh
+chmod +x squint-0.1.0-x86_64.AppImage
+./squint-0.1.0-x86_64.AppImage
+```
+
+You can also mark it executable in your file manager. The AppImage does not
+install itself or change the default PDF viewer. To open a specific PDF,
+pass its path as an argument. For LaTeX Workshop, use the absolute path to
+the AppImage as the external viewer command, with the same `["%PDF%"]`
+arguments shown below. Reverse SyncTeX still needs an external TeX installation.
+
+If FUSE mounting is unavailable on your system, try:
+
+```sh
+./squint-0.1.0-x86_64.AppImage --appimage-extract-and-run
+```
+
+The build uses Ubuntu 22.04 as a compatibility baseline. Standard Linux
+graphics and display-system libraries may still be required; compatibility
+with older distributions and different desktop environments is not guaranteed.
+ARM Linux is not currently targeted. The AppImage workflow is experimental
+and a real desktop launch still needs testing.
+
+This manual workflow uploads a test artifact, not a public release. It includes
+the app's source archive, collected licence notices, a bundle inventory,
+AppImage runtime source and build information, and SHA-256 checksums.
+The runtime's statically linked dependencies also need a licence review
+before public binary distribution.
+
 ### Linux application menu (optional)
 
 You can install your portable directory anywhere, including in your home
