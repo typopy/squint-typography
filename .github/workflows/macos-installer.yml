@@ -1,0 +1,119 @@
+name: Build macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: 'Mac processor'
+        required: true
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - x86_64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 30
+    env:
+      TARGET_ARCH: ${{ inputs.architecture }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ inputs.architecture == 'arm64' && 'arm64' || 'x64' }}
+
+      - name: Validate architecture and install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$TARGET_ARCH"
+          python -c 'import os, platform; assert platform.machine() == os.environ["TARGET_ARCH"]'
+          python -m pip install -r requirements.txt 'pyinstaller>=6.16,<7'
+          python -m pip check
+
+      - name: Test PDF and application
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PySide6.QtWidgets import QApplication
+          import squint
+          app = QApplication([])
+          window = squint.Squint()
+          assert window.load_pdf(str(Path('example.pdf').resolve()), auto=True)
+          assert window.doc.page_count > 0
+          window.close()
+          PY
+
+      - name: Build macOS app and DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python - <<'PY'
+          import ast
+          import re
+          from pathlib import Path
+          tree = ast.parse(Path('squint.py').read_text(encoding='utf-8'))
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(t, ast.Name) and t.id == '__version__' for t in node.targets
+              ):
+                  value = ast.literal_eval(node.value)
+                  assert re.fullmatch(r'\d+\.\d+\.\d+', value)
+                  print(value)
+                  break
+          else:
+              raise RuntimeError('Application version not found')
+          PY
+          )"
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+            --name squint --icon squint.png --add-data 'squint.png:.' \
+            --osx-bundle-identifier io.github.typopy.squint \
+            --target-architecture "$TARGET_ARCH" squint.py
+          test -d dist/squint.app
+          test "$(lipo -archs dist/squint.app/Contents/MacOS/squint)" = "$TARGET_ARCH"
+          codesign --verify --deep --strict --verbose=2 dist/squint.app
+
+          # Preserve the signed app bundle and its framework symlinks.
+          staging="$(mktemp -d "$RUNNER_TEMP/squint-dmg.XXXXXX")"
+          ditto dist/squint.app "$staging/squint.app"
+          ln -s /Applications "$staging/Applications"
+          cp LICENSE "$staging/LICENSE.txt"
+          cp example.pdf "$staging/example.pdf"
+          cp README.md "$staging/README.md"
+          python packaging/windows/collect_notices.py "$staging/third-party-notices"
+
+          output="dist/macos-installer"
+          mkdir -p "$output"
+          dmg="$output/squint-$version-macos-$TARGET_ARCH.dmg"
+          hdiutil create -volname 'squint.' -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg"
+          hdiutil verify "$dmg"
+          codesign --verify --deep --strict "$staging/squint.app"
+          cp "$staging/third-party-notices/build-environment.txt" "$output/build-environment.txt"
+          git archive --format=zip --output="$output/squint-project-source.zip" HEAD
+          (
+            cd "$output"
+            shasum -a 256 ./*.dmg squint-project-source.zip > SHA256SUMS.txt
+          )
+
+      - name: Upload DMG for testing
+        uses: actions/upload-artifact@v6
+        with:
+          name: squint-macos-${{ inputs.architecture }}
+          path: dist/macos-installer/
+          if-no-files-found: error
+          retention-days: 30
