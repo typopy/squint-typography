@@ -1,0 +1,44 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Build and verify Windows installer
+        shell: pwsh
+        run: ./packaging/windows/build.ps1
+
+      - name: Archive the exact project sources
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=dist/installer/squint-project-source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Git archive failed." }
+
+      - name: Upload installer for testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: squint-windows-x64
+          path: dist/installer/
+          if-no-files-found: error
+          retention-days: 30
