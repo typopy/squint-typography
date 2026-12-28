@@ -16,6 +16,7 @@ Instead of reading the words, it helps you see the page as a texture. Compare an
 
 ## Features
 
+- Open PDF files with drag and drop.
 - Synchronized original and blurred PDF views, with adjustable blur, resolution and zoom.
 - Optional cropping of white margins or detection of the main text block across multiple paragraphs.
 - Optional analysis with adjustable sensitivity and minimum river length.
@@ -67,7 +68,7 @@ Qt may require system libraries on some Linux distributions. Check the error mes
 
 ## Using squint.
 
-1. Click **Open PDF** and choose a PDF. Try the included [example.pdf](example.pdf) first.
+1. Click **Open PDF** and choose a PDF, or drag a single PDF from your file manager onto the window. Try the included [example.pdf](example.pdf) first. Dropping another PDF replaces the displayed document, starts at its first page and retains the current view and analysis settings.
 2. Adjust **Blur** until the texture of the page becomes apparent.
 3. Enable **Analysis** to reveal potential gaps, rivers and grey-value irregularities.
 4. Adjust **Sensitivity** and **Min. river length** to suit the typeface and layout. Each class of marker can be hidden individually.

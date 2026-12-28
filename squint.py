@@ -520,6 +520,19 @@ def detect_main_textblock(image, margin=15, dpi=150):
     return padded((bbox[0], top + bbox[1], bbox[2], top + bbox[3]))
 
 
+def pdf_from_drop(mime_data):
+    """Return one existing local PDF path; reject text, URLs and batches."""
+    if not mime_data.hasUrls():
+        return None
+    urls = mime_data.urls()
+    if len(urls) != 1 or not urls[0].isLocalFile():
+        return None
+    filename = urls[0].toLocalFile()
+    if Path(filename).suffix.lower() != ".pdf" or not os.path.isfile(filename):
+        return None
+    return os.path.abspath(filename)
+
+
 class Squint(QMainWindow):
 
     def __init__(self):
@@ -555,6 +568,7 @@ class Squint(QMainWindow):
         self.zoom_accumulator = 0
 
         self.build_ui()
+        self.setAcceptDrops(True)
         self.setup_shortcuts()
         self.resize(1500, 900)
 
@@ -710,6 +724,12 @@ class Squint(QMainWindow):
         self.original_image_label.installEventFilter(self)
         self.blurred_image_label.installEventFilter(self)
 
+        # Receive PDF drops over either image and the surrounding blank space.
+        for target in (self.original_view.viewport(), self.blur_view.viewport(),
+                       self.original_image_label, self.blurred_image_label):
+            target.setAcceptDrops(True)
+            target.setToolTip("Drop a PDF here to open it")
+
         # Synchronized scrolling
 
         self.original_view.verticalScrollBar().valueChanged.connect(
@@ -854,7 +874,7 @@ class Squint(QMainWindow):
         self.reload_timer.timeout.connect(self.check_for_pdf_update)
 
         self.statusBar().showMessage(
-            "No PDF open"
+            "No PDF open – open or drop a PDF file"
         )
 
         self.update_navigation()
@@ -1293,7 +1313,40 @@ class Squint(QMainWindow):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             self.statusBar().showMessage(f"SyncTeX: {error}", 8000)
 
+    # -------------------------------------------------
+    # Drag and drop
+    # -------------------------------------------------
+
+    def accept_pdf_drag(self, event):
+        filename = pdf_from_drop(event.mimeData())
+        if filename is not None and event.possibleActions() & Qt.DropAction.CopyAction:
+            # Opening never moves or modifies the file dragged from the desktop.
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            return filename
+        event.ignore()
+        return None
+
+    def dragEnterEvent(self, event):
+        self.accept_pdf_drag(event)
+
+    def dragMoveEvent(self, event):
+        self.accept_pdf_drag(event)
+
+    def dropEvent(self, event):
+        filename = self.accept_pdf_drag(event)
+        if filename is not None and not self.load_pdf(filename):
+            event.ignore()
+
     def eventFilter(self, source, event):
+
+        if event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            self.accept_pdf_drag(event)
+            return True
+
+        if event.type() == QEvent.Type.Drop:
+            self.dropEvent(event)
+            return True
 
         if (event.type() == QEvent.Type.MouseButtonPress
                 and source in (getattr(self, "original_image_label", None),

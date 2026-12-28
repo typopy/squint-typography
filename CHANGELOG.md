@@ -2,6 +2,7 @@
 
 ## 0.1.0 — Initial release
 
+- Drag and drop a PDF file onto either view to open it.
 - Synchronized original and blurred PDF views with adjustable zoom, blur and resolution.
 - Optional typographic gap and river detection and local grey-value analysis.
 - Text block detection across paragraphs and optional white-margin cropping.
