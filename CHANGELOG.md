@@ -14,3 +14,5 @@
 - LaTeX Workshop integration instructions and a diagnostic example PDF.
 - Optional Scribus proof-export script and usage instructions (no reverse navigation).
 - GitHub Actions workflow for building a Windows x64 test installer with PyInstaller and Inno Setup; no automatic public release.
+- Experimental manual macOS DMG workflow with selectable Apple Silicon or Intel architecture.
+- Updated the Windows artifact-upload action to use Node.js 24.

@@ -144,6 +144,43 @@ from the repository root in PowerShell:
 The installer is written to `dist/installer/`. The build script creates an
 isolated `.build-venv` and uses the version defined in `squint.py`.
 
+### macOS DMG (GitHub Actions, experimental)
+
+The separate [macOS workflow](.github/workflows/macos-dmg.yml) builds a
+self-contained `squint.app` bundle and packages it in a DMG disk image.
+No installed Python, Homebrew or Mac App Store account is required for
+users of the bundled app.
+
+1. In GitHub, open **Actions → Build macOS DMG → Run workflow**.
+2. Select `arm64` for a Mac with Apple Silicon (M series) or `x86_64`
+   for an Intel Mac. Choose the correct architecture by checking
+   **Apple menu → About This Mac**. Only the selected build runs.
+3. Download the matching artifact and extract the ZIP. Open the DMG,
+   drag `squint.app` into Applications and eject the disk image.
+4. Test launching the app, loading the included example PDF, analysis,
+   drag and drop, page navigation and auto-reload.
+
+The app is locally (ad-hoc) signed by PyInstaller, but it does not have an
+Apple Developer ID signature and is not notarized. macOS Gatekeeper may
+block it. For private testing, use only a build you trust and have verified;
+refer to [Apple's official guidance](https://support.apple.com/en-us/102445)
+if macOS offers a per-app approval option. Do not disable Gatekeeper
+globally. Some managed systems may not allow exceptions. The workflow
+does not publish the installer automatically.
+
+For LaTeX Workshop, the optional external viewer command is
+`/Applications/squint.app/Contents/MacOS/squint` with `["%PDF%"]` as
+the arguments. A separate TeX installation and a reachable SyncTeX
+executable are still necessary for reverse navigation. The macOS GUI may
+have a different PATH than your interactive shell.
+
+The workflow uses macOS 15 GitHub-hosted runners and selects a native
+architecture. Compatibility with older macOS versions has not been
+verified. It collects available dependency notices and the exact project
+source archive alongside the DMG, but as with Windows, complete
+redistribution and corresponding-source obligations must be reviewed before
+a public binary release. Tests in an actual Mac environment are pending.
+
 ### Linux application menu (optional)
 
 You can install your portable directory anywhere, including in your home
@@ -187,8 +224,9 @@ The executable still uses the external SyncTeX command for optional
 reverse search; see the integration section below.
 
 **Build status:** The creator has tested a local Linux PyInstaller build.
-The Windows installer workflow is provided but has not yet been run on GitHub
-or verified on a real Windows system. The icon-bearing Linux build must also
+The Windows installer has been built successfully with GitHub Actions and
+tested by the creator. The macOS workflow is experimental and has not yet
+been run or tested on a Mac. The icon-bearing Linux build must also
 be tested before publishing binary downloads. Binary distribution must also include the
 applicable dependency licence notices and satisfy corresponding-source
 obligations; the project licence alone is not a complete binary distribution
