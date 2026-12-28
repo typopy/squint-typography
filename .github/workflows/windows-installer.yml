@@ -36,7 +36,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Git archive failed." }
 
       - name: Upload installer for testing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: squint-windows-x64
           path: dist/installer/
