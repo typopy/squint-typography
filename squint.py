@@ -7,6 +7,9 @@ __version__ = "0.1.0"
 import sys
 import os
 import math
+import shutil
+import subprocess
+from pathlib import Path
 from collections import defaultdict, OrderedDict
 from bisect import bisect_left, bisect_right
 from statistics import median
@@ -332,6 +335,191 @@ class PageCache:
         return entry
 
 
+# -----------------------------------------------------
+# PDF snapshots and synchronization (independent of Qt)
+# -----------------------------------------------------
+
+def file_signature(filename):
+    """Detect in-place edits as well as atomic file replacement."""
+    try:
+        info = os.stat(filename)
+        return (info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def open_pdf_snapshot(filename, strict=False):
+    """Read an independent document, so recompiling cannot corrupt our view."""
+    before = file_signature(filename)
+    if before is None:
+        raise OSError("PDF is temporarily unavailable.")
+    data = Path(filename).read_bytes()
+    after = file_signature(filename)
+    if before != after or len(data) != before[2]:
+        raise ValueError("PDF is still being written.")
+    if strict and b"%%EOF" not in data[-4096:]:
+        raise ValueError("PDF has not been completed yet.")
+    document = fitz.open(stream=data, filetype="pdf")
+    try:
+        if document.needs_pass:
+            raise ValueError("Password-protected PDF files are not supported.")
+        if document.page_count == 0:
+            raise ValueError("The PDF contains no pages.")
+        if strict and document.is_repaired:
+            raise ValueError("PDF is incomplete or damaged.")
+    except Exception:
+        document.close()
+        raise
+    return document, after
+
+
+class ReloadTracker:
+    """Require two equal changed file signatures before attempting reload."""
+
+    def __init__(self):
+        self.loaded = None
+        self.pending = None
+
+    def reset(self, signature):
+        self.loaded = signature
+        self.pending = None
+
+    def observe(self, signature):
+        if signature is None or signature == self.loaded:
+            self.pending = None
+            return False
+        if signature != self.pending:
+            self.pending = signature
+            return False
+        return True
+
+
+def synctex_source(pdf, page, x, y):
+    """Resolve a PDF position to a source file and line via the SyncTeX CLI."""
+    executable = shutil.which("synctex")
+    if executable is None:
+        raise RuntimeError("SyncTeX is not installed or not on PATH.")
+    # Do not let SyncTeX implicitly execute a user-defined shell command.
+    env = os.environ.copy()
+    env.pop("SYNCTEX_EDITOR", None)
+    env.pop("SYNCTEX_VIEWER", None)
+    process = subprocess.run(
+        [executable, "edit", "-o", f"{page}:{x:.4f}:{y:.4f}:{pdf}"],
+        capture_output=True, text=True, errors="replace", timeout=5,
+        env=env, cwd=str(Path(pdf).parent)
+    )
+    if process.returncode:
+        raise RuntimeError("No SyncTeX result. Compile with -synctex=1.")
+    records = []
+    record = None
+    for line in process.stdout.splitlines():
+        if line.startswith("Input:"):
+            record = {"input": line[len("Input:"):].strip()}
+            records.append(record)
+        elif record is not None and line.startswith("Line:"):
+            record["line"] = line[len("Line:"):].strip()
+    for record in records:
+        try:
+            number = int(record.get("line", "0"))
+        except ValueError:
+            continue
+        if number < 1:
+            continue
+        source = Path(record["input"])
+        if source.is_absolute():
+            options = [source]
+        else:
+            directory = Path(pdf).parent
+            options = [directory / source, Path.cwd() / source,
+                       directory.parent / source]
+        existing = {str(path.resolve()) for path in options if path.is_file()}
+        if len(existing) == 1:
+            return existing.pop(), number
+    raise RuntimeError("No unique source location found. Check the SyncTeX file.")
+
+
+def detect_main_textblock(image, margin=15, dpi=150):
+    """Estimate the body-text rectangle across all paragraphs.
+
+    Use horizontal ink bands to distinguish text rows from paragraph gaps.
+    Collect all multi-line groups rather than selecting the tallest group.
+    If no reliable body text can be identified, keep the full content.
+    """
+    width, height = image.size
+    mask = image.convert("L").point(lambda p: 255 if p < 245 else 0)
+    full_bbox = mask.getbbox()
+    if full_bbox is None:
+        return (0, 0, width, height)
+
+    def padded(bbox):
+        x0, y0, x1, y1 = bbox
+        return (max(0, x0 - margin), max(0, y0 - margin),
+                min(width, x1 + margin), min(height, y1 + margin))
+
+    raw = mask.tobytes()
+    threshold = max(3, int(width * .002))
+    # Bridge only very small interruptions within a single printed line.
+    join = max(1, round(dpi / 150 * 2))
+    bands = []
+    for y in range(height):
+        if raw[y * width:(y + 1) * width].count(255) >= threshold:
+            if bands and y - bands[-1][1] <= join:
+                bands[-1][1] = y
+            else:
+                bands.append([y, y])
+
+    heights = [bottom - top + 1 for top, bottom in bands
+               if bottom - top + 1 >= max(3, round(2 * dpi / 72))]
+    if len(heights) < 3:
+        return padded(full_bbox)
+    line_height = median(heights)
+
+    # Ignore thin rules and exceptionally tall regions. Require enough
+    # horizontal ink extent to be a plausible text line rather than a folio.
+    lines = []
+    for top, bottom in bands:
+        band_height = bottom - top + 1
+        if not .48 * line_height <= band_height <= 1.7 * line_height:
+            continue
+        band_bbox = mask.crop((0, top, width, bottom + 1)).getbbox()
+        if band_bbox is None or band_bbox[2] - band_bbox[0] < 4 * line_height:
+            continue
+        lines.append((band_bbox[0], top, band_bbox[2], bottom + 1))
+
+    groups = []
+    for line in lines:
+        if groups and line[1] - groups[-1][-1][3] <= 1.65 * line_height:
+            groups[-1].append(line)
+        else:
+            groups.append([line])
+    anchors = [line for group in groups if len(group) >= 2 for line in group]
+    if not anchors:
+        return padded(full_bbox)
+
+    # A paragraph break can be arbitrarily large: join the outer limits
+    # of ALL substantial groups, including text or graphics between them.
+    top = min(line[1] for line in anchors)
+    bottom = max(line[3] for line in anchors)
+    typical_width = median(line[2] - line[0] for line in anchors)
+    for line in lines:
+        # Keep isolated body-length lines as well (e.g. the last sentence
+        # of a paragraph), even when separated by a generous blank gap.
+        # Short isolated running headers and page numbers are less likely
+        # to pass this width test; retain nearby shorter lines conservatively.
+        line_width = line[2] - line[0]
+        distance = max(0, top - line[3], line[1] - bottom)
+        if (line_width >= .65 * typical_width or
+                (distance <= line_height and line_width >= .3 * typical_width)):
+            top = min(top, line[1])
+            bottom = max(bottom, line[3])
+
+    bbox = mask.crop((0, top, width, bottom)).getbbox()
+    if bbox is None:
+        return padded(full_bbox)
+    return padded((bbox[0], top + bbox[1], bbox[2], top + bbox[3]))
+
+
 class Squint(QMainWindow):
 
     def __init__(self):
@@ -344,6 +532,7 @@ class Squint(QMainWindow):
         self.doc = None
         self.filename = None
         self.page_number = 0
+        self.reload_tracker = ReloadTracker()
 
         self.dpi = 150
         self.zoom = 100
@@ -578,6 +767,19 @@ class Squint(QMainWindow):
 
         controls.addWidget(self.dpi_spin)
 
+        controls.addSpacing(15)
+        self.auto_reload_checkbox = QCheckBox("Auto-reload")
+        self.auto_reload_checkbox.setChecked(True)
+        self.auto_reload_checkbox.setToolTip(
+            "Reload the current page when the PDF is rebuilt"
+        )
+        self.auto_reload_checkbox.toggled.connect(self.toggle_auto_reload)
+        controls.addWidget(self.auto_reload_checkbox)
+        self.reload_btn = QPushButton("Reload PDF")
+        self.reload_btn.clicked.connect(self.reload_pdf)
+        self.reload_btn.setToolTip("Reload PDF (F5)")
+        controls.addWidget(self.reload_btn)
+
         controls.addStretch()
 
         main.addLayout(controls)
@@ -644,6 +846,12 @@ class Squint(QMainWindow):
         self.fit_timer.setSingleShot(True)
         self.fit_timer.setInterval(80)
         self.fit_timer.timeout.connect(self.fit_to_window)
+
+        # A low-cost stat poll handles both overwrite and atomic replacement.
+        # Wait for a stable file rather than trying to read during compilation.
+        self.reload_timer = QTimer(self)
+        self.reload_timer.setInterval(500)
+        self.reload_timer.timeout.connect(self.check_for_pdf_update)
 
         self.statusBar().showMessage(
             "No PDF open"
@@ -713,43 +921,88 @@ class Squint(QMainWindow):
             QKeySequence("F"), self
         ).activated.connect(self.enable_auto_fit)
 
+        QShortcut(QKeySequence("F5"), self).activated.connect(self.reload_pdf)
+
     # -------------------------------------------------
     # Load PDF
     # -------------------------------------------------
 
-    def load_pdf(self, filename):
-
+    def load_pdf(self, filename, preserve_page=False, auto=False):
+        filename = os.path.abspath(filename)
+        new_doc = None
         try:
-            new_doc = fitz.open(filename)
-
-            if new_doc.page_count == 0:
-                raise ValueError("The PDF contains no pages.")
-
-            if self.doc:
-                self.doc.close()
-
-            self.page_cache.clear()
-            self.doc = new_doc
-            self.filename = os.path.abspath(filename)
-            self.page_number = 0
-
-            self.page_spin.setEnabled(True)
-            self.page_spin.blockSignals(True)
-            self.page_spin.setRange(1, self.doc.page_count)
-            self.page_spin.blockSignals(False)
-
-            self.render_page()
-            return True
-
+            new_doc, signature = open_pdf_snapshot(filename, strict=preserve_page)
+            page = min(self.page_number, new_doc.page_count - 1) if preserve_page else 0
+            # Verify that the target page renders before replacing the old
+            # document or invalidating its cache.
+            new_cache = PageCache()
+            new_cache.get(new_doc, page, self.dpi)
+            if signature != file_signature(filename):
+                raise ValueError("PDF is still being written.")
         except Exception as error:
-
-            QMessageBox.critical(
-                self,
-                "PDF error",
-                str(error)
-            )
-
+            if new_doc is not None:
+                new_doc.close()
+            if auto or preserve_page:
+                self.statusBar().showMessage(
+                    f"Waiting for a complete PDF: {error}", 3000)
+            else:
+                QMessageBox.critical(self, "PDF error", str(error))
             return False
+
+        previous_scroll = (
+            self.original_view.horizontalScrollBar().value(),
+            self.original_view.verticalScrollBar().value()
+        ) if preserve_page and not self.auto_fit else None
+
+        old_doc = self.doc
+        self.doc = new_doc
+        self.page_cache = new_cache
+        self.filename = filename
+        self.page_number = page
+        self.reload_tracker.reset(signature)
+        if old_doc is not None:
+            old_doc.close()
+
+        self.page_spin.setEnabled(True)
+        self.page_spin.blockSignals(True)
+        self.page_spin.setRange(1, self.doc.page_count)
+        self.page_spin.blockSignals(False)
+        self.render_page()
+
+        if previous_scroll is not None:
+            self.original_view.horizontalScrollBar().setValue(previous_scroll[0])
+            self.original_view.verticalScrollBar().setValue(previous_scroll[1])
+            self.blur_view.horizontalScrollBar().setValue(previous_scroll[0])
+            self.blur_view.verticalScrollBar().setValue(previous_scroll[1])
+        if self.auto_reload_checkbox.isChecked():
+            self.reload_timer.start()
+        else:
+            self.reload_timer.stop()
+        if preserve_page:
+            self.statusBar().showMessage(
+                f"PDF reloaded – Page {self.page_number + 1} of {self.doc.page_count}",
+                4000)
+        return True
+
+    def toggle_auto_reload(self, checked):
+        self.reload_tracker.pending = None
+        if checked and self.filename:
+            self.reload_timer.start()
+        else:
+            self.reload_timer.stop()
+
+    def check_for_pdf_update(self):
+        if not self.filename or not self.auto_reload_checkbox.isChecked():
+            return
+        signature = file_signature(self.filename)
+        if self.reload_tracker.observe(signature):
+            # A failed reload leaves the old snapshot intact and is retried
+            # on the following poll; no modal dialog interrupts editing.
+            self.load_pdf(self.filename, preserve_page=True, auto=True)
+
+    def reload_pdf(self, *_):
+        if self.filename:
+            self.load_pdf(self.filename, preserve_page=True)
 
     def open_pdf(self):
 
@@ -813,80 +1066,7 @@ class Squint(QMainWindow):
     # -------------------------------------------------
 
     def detect_textblock_bounds(self, image):
-
-        gray = image.convert("L")
-
-        width, height = gray.size
-
-        mask = gray.point(
-            lambda p: 255 if p < 245 else 0
-        )
-
-        raw = mask.tobytes()
-        row_counts = [raw[y*width:(y+1)*width].count(255)
-                      for y in range(height)]
-
-        threshold = max(
-            3,
-            int(width * 0.002)
-        )
-
-        active_rows = [
-            count >= threshold
-            for count in row_counts
-        ]
-
-        groups = []
-
-        start = None
-        last_active = None
-
-        max_gap = max(
-            5,
-            int(height * 0.015)
-        )
-
-        for y, active in enumerate(active_rows):
-
-            if active:
-
-                if start is None:
-                    start = y
-
-                last_active = y
-
-            elif start is not None:
-
-                if y - last_active > max_gap:
-
-                    groups.append(
-                        (start, last_active)
-                    )
-
-                    start = None
-                    last_active = None
-
-        if start is not None:
-
-            groups.append(
-                (start, last_active)
-            )
-
-        if not groups:
-            return (0, 0, width, height)
-
-        top, bottom = max(
-            groups,
-            key=lambda g: g[1] - g[0]
-        )
-
-        bbox = mask.crop((0, top, width, bottom + 1)).getbbox()
-        if bbox is None:
-            return (0, 0, width, height)
-        left, _, right, _ = bbox
-        margin = self.margin_spin.value()
-        return (max(0, left - margin), max(0, top - margin),
-                min(width, right + margin), min(height, bottom + margin + 1))
+        return detect_main_textblock(image, self.margin_spin.value(), self.dpi)
 
     # -------------------------------------------------
     # Cropping (preserve coordinates for overlays)
@@ -1085,7 +1265,44 @@ class Squint(QMainWindow):
     # Mouse wheel controls
     # -------------------------------------------------
 
+    def open_tex_source(self, label, position):
+        if not self.doc or not self.filename:
+            return
+        if self.doc.load_page(self.page_number).rotation:
+            self.statusBar().showMessage("SyncTeX is unavailable on rotated pages.", 5000)
+            return
+        if file_signature(self.filename) != self.reload_tracker.loaded:
+            self.statusBar().showMessage("Reload the updated PDF before using SyncTeX.", 5000)
+            return
+        display = self.display_keys.get(label)
+        if display is None:
+            return
+        origin, zoom, _ = display[2]
+        x = (origin[0] + position.x() * 100 / zoom) * 72 / self.dpi
+        y = (origin[1] + position.y() * 100 / zoom) * 72 / self.dpi
+        try:
+            filename, line = synctex_source(self.filename, self.page_number + 1, x, y)
+            editor = (os.environ.get("SQUINT_EDITOR") or
+                      shutil.which("codium") or shutil.which("code"))
+            if not editor:
+                raise RuntimeError("VSCodium/VS Code not found. Set SQUINT_EDITOR.")
+            # A list of arguments, never a shell command.
+            subprocess.Popen([editor, "--reuse-window", "--goto",
+                              f"{filename}:{line}"])
+            self.statusBar().showMessage(f"Source: {filename}:{line}", 5000)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.statusBar().showMessage(f"SyncTeX: {error}", 8000)
+
     def eventFilter(self, source, event):
+
+        if (event.type() == QEvent.Type.MouseButtonPress
+                and source in (getattr(self, "original_image_label", None),
+                               getattr(self, "blurred_image_label", None))
+                and event.button() == Qt.MouseButton.LeftButton
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            self.open_tex_source(source, event.position())
+            event.accept()
+            return True
 
         if event.type() == QEvent.Type.Wheel:
 
@@ -1332,6 +1549,7 @@ class Squint(QMainWindow):
     def update_navigation(self):
 
         active = self.doc is not None
+        self.reload_btn.setEnabled(active)
 
         self.prev_btn.setEnabled(
             active and self.page_number > 0
@@ -1347,6 +1565,7 @@ class Squint(QMainWindow):
 
     def closeEvent(self, event):
 
+        self.reload_timer.stop()
         if self.doc:
             self.doc.close()
 

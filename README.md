@@ -17,9 +17,11 @@ Instead of reading the words, it helps you see the page as a texture. Compare an
 ## Features
 
 - Synchronized original and blurred PDF views, with adjustable blur, resolution and zoom.
-- Optional cropping of white margins or detection of the main text block.
+- Optional cropping of white margins or detection of the main text block across multiple paragraphs.
 - Optional analysis with adjustable sensitivity and minimum river length.
 - Caching of page renders, blur and analysis measurements for responsive browsing.
+- Auto-reload on PDF changes, with page position retained.
+- Optional SyncTeX reverse search from the PDF into VSCodium or VS Code.
 
 ### Analysis colours
 
@@ -31,6 +33,12 @@ Instead of reading the words, it helps you see the page as a texture. Compare an
 | Purple | Locally darker text areas |
 
 The markers are suggestions, not verdicts. A good typographer still has the last word.
+
+## About this project
+
+squint. grew out of a practical need: checking the typographic grey value of a book in progress.
+
+The concept, design decisions and practical testing come from its creator, a graphic designer and typographer. The Python implementation, iterative debugging, performance improvements and documentation were developed with the assistance of OpenAI's ChatGPT.
 
 ## Installation
 
@@ -72,6 +80,8 @@ Qt may require system libraries on some Linux distributions. Check the error mes
 | Ctrl or Shift + mouse wheel | Zoom in/out |
 | F | Fit to window |
 | Ctrl+O | Open PDF |
+| F5 | Reload PDF |
+| Ctrl + click a page position | Open source in VSCodium/VS Code (SyncTeX) |
 
 You can also open a document directly:
 
@@ -82,6 +92,63 @@ python squint.py example.pdf 1
 
 The second argument is an optional, one-based page number.
 
+## LaTeX Workshop integration (VSCodium / VS Code)
+
+squint. can be used as an additional typographic proofing window alongside the
+standard LaTeX Workshop PDF preview. You do not need a separate extension.
+
+1. Install squint. as described above.
+2. In VSCodium or VS Code, open the Command Palette (Ctrl+Shift+P on Windows/Linux,
+   Cmd+Shift+P on macOS) and select **Preferences: Open User Settings (JSON)**.
+3. Add the following two settings to your existing JSON object (preserving any
+   other settings and inserting commas as needed):
+
+```json
+{
+    "latex-workshop.view.pdf.external.viewer.command": "/absolute/path/to/squint/.venv/bin/python",
+    "latex-workshop.view.pdf.external.viewer.args": [
+        "/absolute/path/to/squint/squint.py",
+        "%PDF%"
+    ]
+}
+```
+
+Replace the example paths with the actual location of your Python interpreter and
+the script. On Windows, the virtual environment interpreter is
+`.venv/Scripts/python.exe`; use forward slashes or escaped backslashes in JSON.
+If the dependencies were installed into your system Python rather than a virtual
+environment, you can use `"python3"` as the command on Linux/macOS.
+
+4. Open your LaTeX document and compile it.
+5. In the Command Palette, select **LaTeX Workshop: View LaTeX PDF file in external viewer**.
+
+LaTeX Workshop replaces `%PDF%` with the full path to the compiled PDF. The normal
+internal viewer remains available. If you prefer squint. as your default viewer,
+you can additionally set `"latex-workshop.view.pdf.viewer": "external"`.
+
+LaTeX Workshop describes external viewing as experimental; see its
+[viewer documentation](https://github.com/James-Yu/LaTeX-Workshop/wiki/View#external-pdf-viewer).
+
+**Auto-reload** is enabled by default. Keep squint. open, edit your document and
+compile as usual. The current page and view settings are retained; if the rebuilt
+document has fewer pages, squint. moves to the last available page. Incomplete
+or temporarily missing PDFs do not replace the previous view. The Reload PDF
+button and F5 allow manual reloading.
+
+### Reverse SyncTeX (experimental)
+
+Compile with SyncTeX enabled (e.g. pass `-synctex=1` to LuaLaTeX).
+Make sure the `synctex` command and `codium` or `code` are on your PATH, and that
+the matching `.synctex.gz` file is next to the PDF. Then Ctrl-click a position
+in either page view to open the corresponding source line in your editor.
+
+By default squint. looks for VSCodium first, then VS Code. To specify a particular
+editor executable, set the environment variable `SQUINT_EDITOR` to its path.
+External viewers, SyncTeX metadata and unusual build-directory layouts vary, so
+if a lookup fails the status bar reports the issue. This first implementation
+supports PDF-to-source navigation only; source-to-PDF navigation remains available
+through LaTeX Workshop's standard internal PDF viewer.
+
 ## How it works
 
 The visual preview uses a Gaussian blur on a rendered PDF page. Analysis uses both the embedded PDF word positions and the rendered image: it checks inter-word gaps for whitespace, connects nearby gaps across consecutive text lines to find potential rivers, and compares local density in blurred regions of the text with nearby lines.
@@ -91,8 +158,8 @@ Analysis uses a separate, font-size-dependent blur, so changing the visual previ
 ## Current limitations
 
 - Analysis requires a PDF with an extractable text layer and primarily horizontal, left-to-right text. Image-only scans and rotated pages are not yet supported by the analysis, although they can still be viewed.
-- Complex layouts, text extraction quirks and different fonts may produce false positives or missed issues.
-- This is version 0.1.0. The desktop application has been used on Linux by its creator. Windows and macOS have not yet been verified.
+- Complex layouts, text extraction quirks and different fonts may produce false positives or missed issues. Text block detection is heuristic; use Hide white margins or disable cropping if a region is omitted.
+- This is version 0.1.0. The earlier desktop version has been used on Linux by its creator. The new snapshot/reload logic and the SyncTeX CLI lookup have been tested, but the new Qt interactions and Windows/macOS have not yet been verified. Whole-PDF snapshots use additional memory for large documents.
 - The example is deliberately exaggerated to make the different markers easy to discover. It is not a benchmark for good typesetting.
 
 ## Licence
