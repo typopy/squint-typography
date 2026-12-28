@@ -24,6 +24,7 @@ Instead of reading the words, it helps you see the page as a texture. Compare an
 - Auto-reload on PDF changes, with page position retained.
 - Optional SyncTeX reverse search from the PDF into VSCodium or VS Code.
 - Optional Scribus proof-export script (no reverse navigation).
+- Help / About dialog with project and licensing information.
 
 ### Analysis colours
 
@@ -120,7 +121,7 @@ To build it on GitHub:
 
 Pushing a version tag matching the application version (e.g. `v0.1.0`)
 also starts a build. The workflow uploads the installer, its SHA-256 checksum,
-a build-environment version list and a ZIP of the exact project source.
+a build-environment version list, a bundle inventory, runtime-version information, collected dependency notices and a ZIP of the exact project source.
 It does **not** create or publish a GitHub Release automatically. The artifact
 is retained for 30 days, subject to repository settings.
 
@@ -175,7 +176,8 @@ executable are still necessary for reverse navigation. The macOS GUI may
 have a different PATH than your interactive shell.
 
 The workflow uses macOS 15 GitHub-hosted runners and selects a native
-architecture. Compatibility with older macOS versions has not been
+architecture. The automatically uploaded test artifact includes a bundle inventory,
+runtime-version information and a ZIP of collected dependency notices. Compatibility with older macOS versions has not been
 verified. It collects available dependency notices and the exact project
 source archive alongside the DMG, but as with Windows, complete
 redistribution and corresponding-source obligations must be reviewed before
@@ -224,8 +226,9 @@ The executable still uses the external SyncTeX command for optional
 reverse search; see the integration section below.
 
 **Build status:** The creator has tested a local Linux PyInstaller build.
-The Windows installer has been built successfully with GitHub Actions and
-tested by the creator. The macOS workflow is experimental and has not yet
+The earlier Windows installer has been built successfully with GitHub Actions and
+tested by the creator; the reduced-dependency build and About dialog still require
+a fresh Windows test. The macOS workflow is experimental and has not yet
 been run or tested on a Mac. The icon-bearing Linux build must also
 be tested before publishing binary downloads. Binary distribution must also include the
 applicable dependency licence notices and satisfy corresponding-source
@@ -389,6 +392,6 @@ Analysis uses a separate, font-size-dependent blur, so changing the visual previ
 
 Licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only).
 
-squint. uses [PyMuPDF](https://pymupdf.readthedocs.io/), [Pillow](https://python-pillow.org/) and [PySide6](https://doc.qt.io/qtforpython-6/). These dependencies retain their respective licences.
+squint. uses [PyMuPDF](https://pymupdf.readthedocs.io/), [Pillow](https://python-pillow.org/) and [PySide6-Essentials](https://doc.qt.io/qtforpython-6/) (the QtCore, QtGui and QtWidgets interfaces). These dependencies retain their respective licences. For the licence index and the remaining binary redistribution checks, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Feedback and contributions are welcome. If you have an example of a typographic problem that squint. misses, please open an issue — without including confidential or copyrighted documents you do not have permission to share.

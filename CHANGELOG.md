@@ -16,3 +16,7 @@
 - GitHub Actions workflow for building a Windows x64 test installer with PyInstaller and Inno Setup; no automatic public release.
 - Experimental manual macOS DMG workflow with selectable Apple Silicon or Intel architecture.
 - Updated the Windows artifact-upload action to use Node.js 24.
+- Use PySide6-Essentials instead of the full PySide6 distribution to avoid unnecessary optional packages.
+- Add a Help / About dialog and third-party licence index.
+- Record actual bundled files, available runtime versions and licence notices with each test build.
+- Updated application icons for Linux, Windows and macOS.

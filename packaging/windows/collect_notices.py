@@ -18,13 +18,17 @@ for dist in sorted(md.distributions(), key=lambda d: d.metadata["Name"].lower())
         parts = entry.parts
         if ".." in parts or entry.is_absolute():
             continue
-        if not any(".dist-info" in part.lower() for part in parts):
-            continue
         basename = entry.name.lower()
+        in_metadata = any(".dist-info" in part.lower() for part in parts)
+        named_notice = any(t in basename for t in ("license", "licence", "notice", "copying", "copyright"))
+        in_licences = any(part.lower() in ("licenses", "licences") for part in parts)
+        # Include licence text outside dist-info too, e.g. Qt's own licence
+        # directory; avoid unrelated code/binary names that contain "license".
+        text_notice = entry.suffix.lower() in ("", ".txt", ".md", ".rst", ".html", ".json", ".xml")
         if (
-            basename == "metadata"
-            or any(t in basename for t in ("license", "licence", "notice", "copying", "copyright"))
-            or any(part.lower() == "licenses" for part in parts)
+            (in_metadata and basename == "metadata")
+            or in_licences
+            or (named_notice and text_notice)
         ):
             src = Path(dist.locate_file(entry))
             if src.is_file():
@@ -32,10 +36,13 @@ for dist in sorted(md.distributions(), key=lambda d: d.metadata["Name"].lower())
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, out)
 
-for name in ("LICENSE.txt", "LICENSE"):
-    source = Path(sys.base_prefix) / name
-    if source.is_file():
-        shutil.copyfile(source, target / "Python-LICENSE.txt")
+for base in (Path(sys.base_prefix), Path(sys.base_prefix).parent):
+    for name in ("LICENSE.txt", "LICENSE"):
+        source = base / name
+        if source.is_file():
+            shutil.copyfile(source, target / "Python-LICENSE.txt")
+            break
+    if (target / "Python-LICENSE.txt").is_file():
         break
 (target / "build-environment.txt").write_text(
     f"Python {sys.version}\n" + "\n".join(records) + "\n", encoding="utf-8"

@@ -53,10 +53,17 @@ Assert-Exit 'PyInstaller build'
 
 # Install the portable directory as a whole; retain the public project docs.
 Copy-Item LICENSE dist/squint/LICENSE.txt
-Copy-Item README.md,example.pdf,squint.png -Destination dist/squint/
+Copy-Item README.md,THIRD_PARTY_NOTICES.md,example.pdf,squint.png -Destination dist/squint/
 Copy-Item integrations -Destination dist/squint/ -Recurse -Force
 & $python packaging/windows/collect_notices.py dist/squint/third-party-notices
 Assert-Exit 'Collect dependency notices'
+& $python packaging/audit_bundle.py dist/squint/_internal dist/squint/third-party-notices
+Assert-Exit 'Audit bundle contents'
+# Preserve the licence from the installed Inno Setup compiler if present.
+$innoLicense = Join-Path (Split-Path -Parent $iscc) 'license.txt'
+if (Test-Path $innoLicense) {
+    Copy-Item $innoLicense 'dist/squint/third-party-notices/Inno-Setup-LICENSE.txt'
+}
 
 foreach ($file in @('dist/squint/squint.exe', 'dist/squint/_internal', 'dist/squint/third-party-notices/build-environment.txt')) {
     if (-not (Test-Path $file)) { throw "Missing build output: $file." }
@@ -69,4 +76,8 @@ if (-not (Test-Path $installer)) { throw "Installer not found: $installer." }
 $checksum = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
 "$checksum  $(Split-Path -Leaf $installer)" | Set-Content -Encoding ascii 'dist/installer/SHA256SUMS.txt'
 Copy-Item 'dist/squint/third-party-notices/build-environment.txt' 'dist/installer/build-environment.txt'
+Compress-Archive -Path 'dist/squint/third-party-notices/*' -DestinationPath 'dist/installer/third-party-notices.zip' -Force
+Copy-Item 'dist/squint/third-party-notices/bundle-inventory.json' 'dist/installer/bundle-inventory.json'
+Copy-Item 'dist/squint/third-party-notices/optional-qt-components.txt' 'dist/installer/optional-qt-components.txt'
+Copy-Item 'dist/squint/third-party-notices/runtime-versions.json' 'dist/installer/runtime-versions.json'
 Write-Host "Installer ready for Windows testing: $installer"

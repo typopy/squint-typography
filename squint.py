@@ -18,7 +18,7 @@ import pymupdf as fitz
 from PIL import Image, ImageFilter, ImageStat, ImageDraw
 
 from PySide6.QtCore import Qt, QTimer, QEvent
-from PySide6.QtGui import QPixmap, QImage, QShortcut, QKeySequence, QIcon
+from PySide6.QtGui import QPixmap, QImage, QShortcut, QKeySequence, QIcon, QAction
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel,
     QPushButton, QSlider, QSpinBox, QFileDialog,
@@ -568,6 +568,7 @@ class Squint(QMainWindow):
         self.zoom_accumulator = 0
 
         self.build_ui()
+        self.setup_about_menu()
         self.setAcceptDrops(True)
         self.setup_shortcuts()
         self.resize(1500, 900)
@@ -575,6 +576,30 @@ class Squint(QMainWindow):
     # -------------------------------------------------
     # User interface
     # -------------------------------------------------
+
+    def setup_about_menu(self):
+        help_menu = self.menuBar().addMenu("&Help")
+        self.about_action = QAction("About squint.", self)
+        self.about_action.setMenuRole(QAction.MenuRole.AboutRole)
+        self.about_action.triggered.connect(self.show_about)
+        help_menu.addAction(self.about_action)
+
+    def show_about(self):
+        QMessageBox.about(
+            self, "About squint.",
+            f"<h2>squint. {__version__}</h2>"
+            "<p><i>See the page, not the words.</i></p>"
+            "<p>Open-source visual proofreading for typography.<br>"
+            "Developed by typopy with the assistance of ChatGPT.</p>"
+            "<p>Project: <a href='https://github.com/typopy'>github.com/typopy</a><br>"
+            "Licence: GNU Affero General Public License v3.0 (AGPL-3.0-only).</p>"
+            "<p>Uses PyMuPDF and MuPDF (AGPL), Qt and PySide6 "
+            "(LGPLv3/GPLv3 community editions), Pillow and Python. "
+            "These retain their respective licences.</p>"
+            "<p>See LICENSE and THIRD_PARTY_NOTICES.md in the distribution "
+            "for licensing and source information. Bundled builds also "
+            "include build-specific inventory and notices.</p>"
+        )
 
     def build_ui(self):
 
