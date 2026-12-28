@@ -1,0 +1,170 @@
+name: Build Linux AppImage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            desktop-file-utils libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-xfixes0 libxcb-shape0 libxcb-randr0 libxcb-sync1 \
+            libdbus-1-3 libfontconfig1 libfreetype6 libsm6 libice6
+          python -m pip install -r requirements.txt 'pyinstaller>=6.16,<7'
+          python -m pip check
+
+      - name: Test PDF and application
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PySide6.QtWidgets import QApplication
+          import squint
+          app = QApplication([])
+          window = squint.Squint()
+          assert window.load_pdf(str(Path('example.pdf').resolve()), auto=True)
+          assert window.doc.page_count > 0
+          window.close()
+          PY
+
+      - name: Build AppDir and collect notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m PyInstaller --noconfirm --clean --onedir \
+            --name squint --add-data 'squint.png:.' squint.py
+
+          appdir="$RUNNER_TEMP/squint.AppDir"
+          doc="$appdir/usr/share/doc/squint"
+          mkdir -p "$appdir/usr/bin" "$doc"
+          cp -a dist/squint "$appdir/usr/bin/squint"
+          cp LICENSE README.md THIRD_PARTY_NOTICES.md example.pdf "$doc/"
+          cp squint.png "$appdir/squint.png"
+          ln -s squint.png "$appdir/.DirIcon"
+
+          # The AppImage launcher must not use the /opt installation paths.
+          sed -e 's|^Exec=.*|Exec=squint %f|' \
+              -e '/^TryExec=/d' \
+              -e 's|^Icon=.*|Icon=squint|' \
+              squint.desktop > "$appdir/squint.desktop"
+          desktop-file-validate "$appdir/squint.desktop"
+
+          cat > "$appdir/AppRun" <<'SH'
+          #!/bin/sh
+          HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          exec "$HERE/usr/bin/squint/squint" "$@"
+          SH
+          chmod +x "$appdir/AppRun"
+          test -x "$appdir/usr/bin/squint/squint"
+
+          python packaging/windows/collect_notices.py "$doc/third-party-notices"
+          python packaging/audit_bundle.py "$appdir/usr/bin/squint" "$doc/third-party-notices"
+
+      - name: Package and verify AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python - <<'PY'
+          import ast
+          import re
+          from pathlib import Path
+          tree = ast.parse(Path('squint.py').read_text(encoding='utf-8'))
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(t, ast.Name) and t.id == '__version__' for t in node.targets
+              ):
+                  value = ast.literal_eval(node.value)
+                  assert re.fullmatch(r'\d+\.\d+\.\d+', value)
+                  print(value)
+                  break
+          else:
+              raise RuntimeError('Application version not found')
+          PY
+          )"
+          appdir="$RUNNER_TEMP/squint.AppDir"
+          doc="$appdir/usr/share/doc/squint"
+          notices="$doc/third-party-notices"
+          output="$GITHUB_WORKSPACE/dist/linux-appimage"
+          mkdir -p "$output"
+
+          # Pin both the build tool and the runtime that becomes part of the image.
+          tool="$RUNNER_TEMP/appimagetool"
+          runtime="$RUNNER_TEMP/runtime-x86_64"
+          tool_url="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          runtime_url="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+          curl -fL --retry 3 "$tool_url" -o "$tool"
+          curl -fL --retry 3 "$runtime_url" -o "$runtime"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum -c
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $runtime" | sha256sum -c
+          chmod +x "$tool"
+
+          # Keep the runtime source and licence for the subsequent redistribution review.
+          mkdir -p "$notices/AppImage-runtime"
+          curl -fL --retry 3 \
+            https://github.com/AppImage/type2-runtime/archive/refs/tags/20251108.zip \
+            -o "$output/appimage-runtime-source.zip"
+          unzip -p "$output/appimage-runtime-source.zip" '*/LICENSE' \
+            > "$notices/AppImage-runtime/LICENSE"
+          test -s "$notices/AppImage-runtime/LICENSE"
+          {
+            echo "appimagetool 1.9.1: $tool_url"
+            echo "type2-runtime 20251108: $runtime_url"
+            echo "Runtime source: https://github.com/AppImage/type2-runtime/tree/20251108"
+            sha256sum "$tool" "$runtime"
+            echo "Runtime static dependencies require a separate licence review."
+            ldd --version | head -n 1
+          } > "$notices/appimage-build.txt"
+
+          image="$output/squint-$version-x86_64.AppImage"
+          ARCH=x86_64 VERSION="$version" APPIMAGE_EXTRACT_AND_RUN=1 \
+            "$tool" --runtime-file "$runtime" "$appdir" "$image"
+          chmod +x "$image"
+
+          # Extraction verifies the payload without requiring FUSE on the runner.
+          (
+            cd "$(mktemp -d "$RUNNER_TEMP/squint-check.XXXXXX")"
+            "$image" --appimage-extract > /dev/null
+            test -x squashfs-root/AppRun
+            test -x squashfs-root/usr/bin/squint/squint
+            test -f squashfs-root/usr/bin/squint/_internal/squint.png
+            test -f squashfs-root/usr/share/doc/squint/LICENSE
+          )
+
+          cp "$notices/build-environment.txt" "$notices/appimage-build.txt" "$output/"
+          cp "$notices/"*.json "$notices/optional-qt-components.txt" "$output/"
+          (cd "$doc"; python -m zipfile -c "$output/third-party-notices.zip" third-party-notices)
+          git archive --format=zip --output="$output/squint-project-source.zip" HEAD
+          (cd "$output"; sha256sum ./*.AppImage ./*.zip > SHA256SUMS.txt)
+
+      - name: Upload AppImage for testing
+        uses: actions/upload-artifact@v6
+        with:
+          name: squint-linux-x86_64
+          path: dist/linux-appimage/
+          if-no-files-found: error
+          retention-days: 30
