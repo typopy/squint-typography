@@ -18,7 +18,7 @@ import pymupdf as fitz
 from PIL import Image, ImageFilter, ImageStat, ImageDraw
 
 from PySide6.QtCore import Qt, QTimer, QEvent
-from PySide6.QtGui import QPixmap, QImage, QShortcut, QKeySequence
+from PySide6.QtGui import QPixmap, QImage, QShortcut, QKeySequence, QIcon
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel,
     QPushButton, QSlider, QSpinBox, QFileDialog,
@@ -1634,6 +1634,10 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setApplicationName("squint.")
     app.setApplicationVersion(__version__)
+    # Resolve relative to the script (also works with PyInstaller --add-data).
+    icon_path = Path(__file__).resolve().with_name("squint.png")
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
     window = Squint()
     window.show()

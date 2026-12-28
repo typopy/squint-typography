@@ -2,6 +2,7 @@
 
 ## 0.1.0 — Initial release
 
+- Application icons (PNG and multi-resolution ICO), optional Linux menu starter and portable build instructions.
 - Drag and drop a PDF file onto either view to open it.
 - Synchronized original and blurred PDF views with adjustable zoom, blur and resolution.
 - Optional typographic gap and river detection and local grey-value analysis.
@@ -11,3 +12,5 @@
 - Manual reload via F5, with incomplete PDFs rejected without interrupting the previous view.
 - Experimental reverse SyncTeX via Ctrl-click (VSCodium / VS Code).
 - LaTeX Workshop integration instructions and a diagnostic example PDF.
+- Optional Scribus proof-export script and usage instructions (no reverse navigation).
+- GitHub Actions workflow for building a Windows x64 test installer with PyInstaller and Inno Setup; no automatic public release.

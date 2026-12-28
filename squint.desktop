@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=squint.
+GenericName=Typographic Analysis
+Comment=Visual proofreading and grey-value analysis for PDF documents
+Exec=/opt/squint/squint %f
+TryExec=/opt/squint/squint
+Icon=/opt/squint/squint.png
+Terminal=false
+Categories=Graphics;Publishing;
+MimeType=application/pdf;
+Keywords=PDF;Typography;Proofreading;Typesetting;Rivers;LaTeX;
